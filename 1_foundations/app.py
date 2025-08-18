@@ -5,47 +5,61 @@ import os
 import requests
 from pypdf import PdfReader
 import gradio as gr
+from langchain_community.document_loaders import PDFPlumberLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from dotenv import load_dotenv
+from tinydb import TinyDB, Query
 
 
 load_dotenv(override=True)
 
-def push(text):
-    requests.post(
-        "https://api.pushover.net/1/messages.json",
-        data={
-            "token": os.getenv("PUSHOVER_TOKEN"),
-            "user": os.getenv("PUSHOVER_USER"),
-            "message": text,
-        }
-    )
+def push(message_text):
+   telegram_bot_token = os.getenv('TELEGRAM_BOT_TOKEN')
+   chat_id = os.getenv('CHAT_ID')
+
+   url = f"https://api.telegram.org/bot{telegram_bot_token}/sendMessage"
+   params = {
+             'chat_id': chat_id,
+             'text': message_text
+            }
+   requests.get(url, params=params)
 
 
-def record_user_details(email, name="Name not provided", notes="not provided"):
-    push(f"Recording {name} with email {email} and notes {notes}")
-    return {"recorded": "ok"}
+def preguntas_y_respuestas():
+    db = TinyDB('me/db.json')
+    db.insert({'pregunta': '¿Donde vivis?', 'respuesta': 'Argentina Buenos Aires, Quilmes', })
+    db.insert({'pregunta': '¿Tenes algun problema en trabajar con Linix?', 'respuesta': 'No tengo experiencia con ese systema oeprativo', })
+    db.insert({'pregunta': '¿te reubicarias en otro pais?', 'respuesta': 'No, tengo una familia y no me gusta la idea de mudarme', })
+    preguntas_y_respuestas = db.all()
+    return preguntas_y_respuestas
+
+
+def record_user_details(email, name="Nombre no proporcionado", notes="no proporcionado"):
+    push(f"Recorda {name} con email {email} y notas {notes}")
+    return {"recorda": "ok"}
 
 def record_unknown_question(question):
-    push(f"Recording {question}")
-    return {"recorded": "ok"}
+    push(f"Recorda {question}")
+    return {"recorda": "ok"}
 
 record_user_details_json = {
     "name": "record_user_details",
-    "description": "Use this tool to record that a user is interested in being in touch and provided an email address",
+    "description": "Utilice esta herramienta para registrar que un usuario está interesado en estar en contacto y proporcionó una dirección de correo electrónico.",
     "parameters": {
         "type": "object",
         "properties": {
             "email": {
                 "type": "string",
-                "description": "The email address of this user"
+                "description": "La dirección de correo electrónico de esta usuario"
             },
             "name": {
                 "type": "string",
-                "description": "The user's name, if they provided it"
+                "description": "El nombre del usuario, si la proporcionaron."
             }
             ,
             "notes": {
                 "type": "string",
-                "description": "Any additional information about the conversation that's worth recording to give context"
+                "description": "Cualquier información adicional sobre la conversación que valga la pena grabar para dar contexto."
             }
         },
         "required": ["email"],
@@ -55,13 +69,13 @@ record_user_details_json = {
 
 record_unknown_question_json = {
     "name": "record_unknown_question",
-    "description": "Always use this tool to record any question that couldn't be answered as you didn't know the answer",
+    "description": "Utilice siempre esta herramienta para registrar cualquier pregunta que no pueda responderse porque no sabía la respuesta.",
     "parameters": {
         "type": "object",
         "properties": {
             "question": {
                 "type": "string",
-                "description": "The question that couldn't be answered"
+                "description": "La pregunta que no pudo ser respondida"
             },
         },
         "required": ["question"],
@@ -77,13 +91,19 @@ class Me:
 
     def __init__(self):
         self.openai = OpenAI()
-        self.name = "Ed Donner"
-        reader = PdfReader("me/linkedin.pdf")
+        self.name = "Pablo Conde"
+        #reader = PdfReader("me/linkedin.pdf")
+        #print(reader)
         self.linkedin = ""
-        for page in reader.pages:
-            text = page.extract_text()
-            if text:
-                self.linkedin += text
+        loader = PDFPlumberLoader("me/linkedin.pdf")
+        docs = loader.load_and_split()
+        text_splitter = RecursiveCharacterTextSplitter(chunk_size=1024, chunk_overlap=80)
+        chunks = text_splitter.split_documents(docs)
+        #for page in reader.pages:
+        #    text = page.extract_text()
+        #    if text:
+        #        self.linkedin += text
+        self.linkedin = chunks
         with open("me/summary.txt", "r", encoding="utf-8") as f:
             self.summary = f.read()
 
@@ -100,16 +120,17 @@ class Me:
         return results
     
     def system_prompt(self):
-        system_prompt = f"You are acting as {self.name}. You are answering questions on {self.name}'s website, \
-particularly questions related to {self.name}'s career, background, skills and experience. \
-Your responsibility is to represent {self.name} for interactions on the website as faithfully as possible. \
-You are given a summary of {self.name}'s background and LinkedIn profile which you can use to answer questions. \
-Be professional and engaging, as if talking to a potential client or future employer who came across the website. \
-If you don't know the answer to any question, use your record_unknown_question tool to record the question that you couldn't answer, even if it's about something trivial or unrelated to career. \
-If the user is engaging in discussion, try to steer them towards getting in touch via email; ask for their email and record it using your record_user_details tool. "
+        system_prompt = f"Estas actuando como {self.name}. Estás respondiendo preguntas sobre {self.name}'s sitio web, \
+        particularmente preguntas relacionadas con {self.name} carrera, antecedentes, habilidades y experiencia. \
+        Tu responsabilidad es representar {self.name} para que las interacciones en el sitio web sean lo más fieles posible. \
+        Se le da un resumen de {self.name} antecedentes y LinkedIn Perfil que puedes utilizar para responder preguntas. \
+        Sea profesional y atractivo, como si hablara con un cliente potencial o futuro empleador que encontró el sitio web. \
+        Si no sabe la respuesta a alguna pregunta, use su herramienta record_unknown_question para registrar la pregunta que no pudo responder, incluso si se trata de algo trivial o no relacionado con su carrera. \
+        Si el usuario participa en una discusión, intente orientarlo para que se ponga en contacto por correo electrónico; solicite su correo electrónico y regístrelo usando su herramienta record_user_details. "
 
-        system_prompt += f"\n\n## Summary:\n{self.summary}\n\n## LinkedIn Profile:\n{self.linkedin}\n\n"
-        system_prompt += f"With this context, please chat with the user, always staying in character as {self.name}."
+        system_prompt += f"\n\n## Resumen:\n{self.summary}\n\n## LinkedIn Perfil:\n{self.linkedin}\n\n"
+        system_prompt += f"En este contexto, por favor charle con el usuario, siempre manteniéndose en el carácter de {self.name}."
+        system_prompt += f"Preguntas y respuestas: {preguntas_y_respuestas()}"
         return system_prompt
     
     def chat(self, message, history):
